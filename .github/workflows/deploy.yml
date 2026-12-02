@@ -1,0 +1,66 @@
+name: Deploy to GitHub Pages
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find project folder
+        id: find
+        run: |
+          pj=$(find . -name package.json -not -path '*/node_modules/*' | head -1)
+          if [ -n "$pj" ]; then
+            echo "mode=vite" >> "$GITHUB_OUTPUT"
+            echo "dir=$(dirname "$pj")" >> "$GITHUB_OUTPUT"
+          else
+            sf=$(find . -path '*/standalone/index.html' | head -1)
+            if [ -z "$sf" ]; then echo "package.json ya standalone/index.html nahi mila"; exit 1; fi
+            echo "mode=static" >> "$GITHUB_OUTPUT"
+            echo "dir=$(dirname "$sf")" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.find.outputs.mode == 'vite'
+        with:
+          node-version: 20
+
+      - name: Install and build
+        if: steps.find.outputs.mode == 'vite'
+        working-directory: ${{ steps.find.outputs.dir }}
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+
+      - name: Pick output folder
+        id: out
+        run: |
+          if [ "${{ steps.find.outputs.mode }}" = "vite" ]; then
+            echo "path=${{ steps.find.outputs.dir }}/dist" >> "$GITHUB_OUTPUT"
+          else
+            echo "path=${{ steps.find.outputs.dir }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ steps.out.outputs.path }}
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.d.outputs.page_url }}
+    steps:
+      - id: d
+        uses: actions/deploy-pages@v4
